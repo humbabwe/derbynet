@@ -26,6 +26,8 @@ var NutmegDerby = {
       CheckIn.refresh();
     } else if (tab == 'race') {
       RaceDay.refresh();
+    } else if (tab == 'results') {
+      Results.refresh();
     }
   }
 };
@@ -1158,9 +1160,430 @@ var RaceDay = {
   }
 };
 
+// ---------------------------------------------------------------------------
+// Tab 3: Results
+//
+// Standings and awards come from DerbyNet (query nutmeg.results).  The awards
+// screen is DerbyNet's award-presentations kiosk; award.present tells it which
+// award to show and whether the winner is revealed yet.
+// ---------------------------------------------------------------------------
+var Results = {
+  data: null,
+  den: null,          // classid of the den whose standings are showing
+  busy: false,
+  refreshing: false,
+
+  refresh: function() {
+    if (Results.refreshing) {
+      return $.Deferred().resolve().promise();
+    }
+    Results.refreshing = true;
+    return Derby.query('nutmeg.results')
+      .done(function(data) {
+        Results.data = data;
+        Results.render();
+      })
+      .fail(function(msg) { Results.status(msg, true); })
+      .always(function() { Results.refreshing = false; });
+  },
+
+  status: function(msg, is_error) {
+    $('#nd-rs-status').text(msg || '').toggleClass('nd-error', !!is_error);
+  },
+
+  group_by_classid: function(classid) {
+    return Results.data.groups.filter(function(g) { return g.classid == classid; })[0];
+  },
+
+  // Times with the event's decimals (3.230, not 3.23); points and places as-is
+  fmt: function(v) {
+    if (v === null || v === undefined) return '';
+    return (typeof v == 'number' && !Results.data['use-points'])
+      ? v.toFixed(Results.data.decimals) : String(v);
+  },
+
+  // A den is settled when it's finished, or never had enough cars to race
+  settled: function(g) {
+    return g.status == 'done' || (!g.aggregate && g.heats == 0 && g.passed < 2);
+  },
+
+  // DerbyNet works out trophies from whatever has run so far.  Only put an award
+  // on screen once its den is done (whole-pack awards: once every den is done).
+  award_final: function(a) {
+    var groups = Results.data.groups;
+    if (a.classid == 0) {
+      var dens = groups.filter(function(g) { return !g.aggregate; });
+      return dens.every(Results.settled) && dens.some(function(g) { return g.status == 'done'; });
+    }
+    var g = Results.group_by_classid(a.classid);
+    return !!g && g.status == 'done';
+  },
+
+  // ---- Rendering ----
+
+  render: function() {
+    var d = Results.data;
+    var done = d.groups.filter(function(g) { return g.status == 'done'; }).length;
+    $('#nd-rs-pill').text(d.groups.length ? done + ' of ' + d.groups.length + ' finished' : '');
+
+    var racing = d.groups.filter(function(g) { return g.status == 'racing'; });
+    var note = racing.length
+      ? 'Still racing: ' + racing.map(function(g) { return g.name; }).join(', ')
+        + '. Their standings can still change, so their trophies can go on the awards screen'
+        + ' once they finish.'
+      : '';
+    $('#nd-rs-notice').text(note).prop('hidden', !note);
+
+    Results.render_den_chips();
+    Results.render_table();
+    Results.render_awards();
+  },
+
+  // Pick a sensible den to show: the one racing now, else the last one with results
+  default_den: function() {
+    var groups = Results.data.groups;
+    var g = groups.filter(function(g) { return g.status == 'racing'; })[0];
+    if (!g) {
+      var with_results = groups.filter(function(g) { return g.standings.length > 0; });
+      g = with_results[with_results.length - 1];
+    }
+    return (g || groups[0] || {}).classid || null;
+  },
+
+  render_den_chips: function() {
+    var box = $('#nd-rs-dens').empty();
+    var groups = Results.data.groups;
+    if (Results.den === null || !Results.group_by_classid(Results.den)) {
+      Results.den = Results.default_den();
+    }
+    groups.forEach(function(g) {
+      $('<button type="button" class="nd-rs-den" role="tab"/>')
+        .text(g.name)
+        .toggleClass('nd-active', g.classid == Results.den)
+        .toggleClass('nd-rs-den-done', g.status == 'done')
+        .attr('aria-selected', g.classid == Results.den ? 'true' : 'false')
+        .on('click', function() {
+          Results.den = g.classid;
+          Results.render_den_chips();
+          Results.render_table();
+        })
+        .appendTo(box);
+    });
+  },
+
+  render_table: function() {
+    var box = $('#nd-rs-table').empty();
+    var g = Results.den !== null && Results.group_by_classid(Results.den);
+    if (!g) {
+      $('<p class="nd-empty"/>').text('No dens yet. Add racers on Check-In.').appendTo(box);
+      return;
+    }
+    var line = g.status == 'done' ? 'Final — all ' + g.heats + ' heats run'
+             : g.status == 'racing' ? 'So far — ' + g.heats_run + ' of ' + g.heats + ' heats run'
+             : 'Hasn’t raced yet';
+    $('<p class="nd-rs-line"/>').text(line).toggleClass('nd-rs-final', g.status == 'done').appendTo(box);
+    if (g.standings.length == 0) {
+      return;
+    }
+
+    var pts = Results.data['use-points'];
+    var table = $('<table class="nd-rs-table"/>').appendTo(box);
+    $('<thead/>').append($('<tr/>')
+      .append($('<th/>').text('Place'))
+      .append($('<th/>').text('Car'))
+      .append($('<th/>').text('Racer'))
+      .append($('<th class="nd-num"/>').text(pts ? 'Points' : 'Avg time'))
+      .append($('<th class="nd-num"/>').text(pts ? 'Best finish' : 'Best'))
+      .append($('<th class="nd-num"/>').text('Heats')))
+      .appendTo(table);
+    var body = $('<tbody/>').appendTo(table);
+    g.standings.forEach(function(s) {
+      var p = parseInt(String(s.place).replace('T', ''), 10);
+      var row = $('<tr/>').appendTo(body);
+      if (p <= 3) row.addClass('nd-rs-top nd-rs-p' + p);
+      $('<td class="nd-rs-place"/>').text(String(s.place).charAt(0) == 'T'
+                                          ? 'Tie ' + p : p).appendTo(row);
+      var car = $('<td class="nd-rs-car"/>').appendTo(row);
+      if (s.carphoto) {
+        $('<img alt=""/>').attr('src', s.carphoto).appendTo(car);
+      } else {
+        $('<span class="nd-thumb"/>').appendTo(car);
+      }
+      car.append($('<b/>').text('#' + s.carnumber));
+      $('<td/>').text(s.name).appendTo(row);
+      $('<td class="nd-num"/>').text(Results.fmt(s.score)).appendTo(row);
+      $('<td class="nd-num"/>').text(Results.fmt(s.best)).appendTo(row);
+      $('<td class="nd-num"/>').text(s.heats).appendTo(row);
+    });
+  },
+
+  award_by_key: function(key) {
+    return Results.data.awards.filter(function(a) { return a.key == key; })[0];
+  },
+
+  // Ceremony order: den by den in racing order, whole-pack trophies last.
+  // Within each, other awards (best design, etc.) first, then speed trophies
+  // counting up to the fastest: 3rd, 2nd, Fastest.
+  ordered_awards: function() {
+    var groups = Results.data.groups;
+    var group_pos = function(a) {
+      if (a.classid == 0) return groups.length + 1;
+      for (var i = 0; i < groups.length; ++i) {
+        if (groups[i].classid == a.classid) return i;
+      }
+      return groups.length;
+    };
+    var list = Results.data.awards.map(function(a, i) { return {a: a, i: i}; });
+    list.sort(function(x, y) {
+      return (group_pos(x.a) - group_pos(y.a))
+        || ((x.a.place === null ? 0 : 1) - (y.a.place === null ? 0 : 1))
+        || ((y.a.place || 0) - (x.a.place || 0))
+        || (x.i - y.i);
+    });
+    return list.map(function(x) { return x.a; });
+  },
+
+  // The award after the current one that has a winner
+  next_award: function() {
+    var awards = Results.ordered_awards().filter(function(a) {
+      return a.recipient && Results.award_final(a);
+    });
+    var key = Results.data['current-award'].key;
+    for (var i = 0; i < awards.length; ++i) {
+      if (awards[i].key == key) return awards[i + 1] || null;
+    }
+    return awards[0] || null;
+  },
+
+  render_awards: function() {
+    var d = Results.data;
+    var can = d['can-present'];
+    var cur = d['current-award'];
+    var on = cur.key ? Results.award_by_key(cur.key) : null;
+
+    // What's on the awards screen now, with the one button that moves it along
+    var box = $('#nd-rs-onscreen').empty();
+    var next = Results.next_award();
+    if (on) {
+      $('<div class="nd-deck-label"/>').text('ON THE AWARDS SCREEN').appendTo(box);
+      $('<div class="nd-rs-on-name"/>').text(on.name).appendTo(box);
+      $('<div class="nd-rs-on-who"/>')
+        .text(cur.reveal ? '#' + on.carnumber + ' ' + on.recipient + ' — showing'
+                         : 'Winner hidden (#' + on.carnumber + ' ' + on.recipient + ')')
+        .appendTo(box);
+    } else {
+      $('<div class="nd-rs-on-who"/>')
+        .text(d.awards.length ? 'Nothing on the awards screen yet.'
+                              : 'Trophies show up here as each den finishes racing.')
+        .appendTo(box);
+    }
+    if (can) {
+      var row = $('<div class="nd-form-buttons"/>').appendTo(box);
+      if (on && !cur.reveal) {
+        $('<button type="button" class="nd-btn nd-btn-primary nd-rs-go"/>').text('Reveal winner')
+          .on('click', function() { Results.reveal(); }).appendTo(row);
+      } else if (next) {
+        $('<button type="button" class="nd-btn nd-btn-primary nd-rs-go"/>')
+          .text((on ? 'Next: ' : 'Start with: ') + next.name)
+          .on('click', function() { Results.present(next.key); }).appendTo(row);
+      }
+      if (on) {
+        $('<button type="button" class="nd-btn nd-btn-plain"/>').text('Clear screen')
+          .on('click', function() { Results.present(''); }).appendTo(row);
+      }
+      row.find('button').prop('disabled', Results.busy);
+    }
+
+    Results.render_pack_choice();
+
+    // The full list, grouped by den
+    var list = $('#nd-rs-awards').empty();
+    var last_classid = null;
+    Results.ordered_awards().forEach(function(a) {
+      if (a.classid !== last_classid) {
+        last_classid = a.classid;
+        var g = Results.group_by_classid(a.classid);
+        $('<div class="nd-deck-label nd-rs-award-group"/>')
+          .text(a.classid == 0 ? 'WHOLE PACK' : (g ? g.name : 'OTHER').toUpperCase())
+          .appendTo(list);
+      }
+      var is_final = Results.award_final(a);
+      var row = $('<div class="nd-rs-award"/>').toggleClass('nd-active', a.key == cur.key)
+        .toggleClass('nd-rs-not-final', !is_final)
+        .appendTo(list);
+      var text = $('<div class="nd-rs-award-text"/>').appendTo(row);
+      $('<b/>').text(a.name).appendTo(text);
+      $('<small/>').text(!a.recipient ? 'No winner picked yet'
+                         : '#' + a.carnumber + ' ' + a.recipient
+                           + (is_final ? '' : a.classid == 0 ? ' · for now — waits for every den'
+                                                             : ' · for now — still racing'))
+        .appendTo(text);
+      if (can && a.recipient) {
+        $('<button type="button" class="nd-btn nd-btn-small"/>')
+          .text(a.key == cur.key ? 'On screen' : (is_final ? 'Show' : 'After racing'))
+          .prop('disabled', Results.busy || a.key == cur.key || !is_final)
+          .on('click', function() { Results.present(a.key); })
+          .appendTo(row);
+      }
+    });
+    var pack_from = d['pack-calc'] ? Results.group_by_classid(d['pack-calc']) : null;
+    if (pack_from && pack_from.standings.length == 0) {
+      $('<p class="nd-status"/>').text('Whole-pack trophies show up here once the '
+                                       + pack_from.name + ' has raced.').appendTo(list);
+    }
+    if (!can && d.awards.length) {
+      $('<p class="nd-status"/>').text('Only the Race Coordinator login can put awards on the screen.')
+        .appendTo(list);
+    }
+  },
+
+  // With a pack final, DerbyNet can base the whole-pack trophies on the final
+  // instead of on every den's times combined.
+  render_pack_choice: function() {
+    var box = $('#nd-rs-pack').empty();
+    var finals = Results.data.groups.filter(function(g) { return g.aggregate; });
+    if (finals.length == 0 || !Results.data['can-present']) {
+      box.prop('hidden', true);
+      return;
+    }
+    box.prop('hidden', false);
+    $('<div class="nd-deck-label"/>').text('WHOLE-PACK TROPHIES COME FROM').appendTo(box);
+    var choices = finals.map(function(g) { return {value: g.classid, label: g.name + ' results'}; });
+    choices.push({value: 0, label: 'Every den’s times, combined'});
+    choices.forEach(function(c) {
+      $('<label class="nd-check"/>')
+        .append($('<input type="radio" name="nd-rs-pack"/>')
+                .prop('checked', Results.data['pack-calc'] == c.value)
+                .prop('disabled', Results.busy)
+                .on('change', function() { Results.set_pack_calc(c.value); }))
+        .append(document.createTextNode(' ' + c.label))
+        .appendTo(box);
+    });
+  },
+
+  // ---- Actions ----
+
+  run: function(label, promise_fn) {
+    if (Results.busy) return;
+    Results.busy = true;
+    Results.status(label);
+    promise_fn()
+      .done(function() { Results.status(''); })
+      .fail(function(msg) { Results.status(msg, true); })
+      .always(function() {
+        Results.busy = false;
+        Results.refresh();
+      });
+  },
+
+  // Put an award on the awards screen with the winner hidden ('' clears it)
+  present: function(key) {
+    Results.run(key ? 'Putting it on the screen…' : 'Clearing the screen…', function() {
+      return Derby.action('award.present', {key: key, reveal: 0});
+    });
+  },
+
+  reveal: function() {
+    Results.run('Revealing…', function() {
+      return Derby.action('award.present', {reveal: 1});
+    });
+  },
+
+  set_pack_calc: function(value) {
+    Results.run('Updating the pack trophies…', function() {
+      return Derby.action('award.calc-rule', {'full-field-calc': value});
+    });
+  },
+
+  // ---- Export ----
+
+  export_status: function(msg, is_error) {
+    $('#nd-rs-export-status').text(msg || '').toggleClass('nd-error', !!is_error);
+  },
+
+  today: function() {
+    var d = new Date();
+    return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2)
+           + '-' + ('0' + d.getDate()).slice(-2);
+  },
+
+  // The same workbook as DerbyNet's Export page: Roster, Results, Standings, Awards
+  download_xlsx: function() {
+    Results.export_status('Building the spreadsheet…');
+    var have_xlsx = window.XLSX ? $.Deferred().resolve().promise()
+                                : $.ajax({url: 'js/xlsx.full.min.js', dataType: 'script', cache: true});
+    $.when(have_xlsx, $.ajax('export-json.php', {dataType: 'json'}))
+      .done(function(_, sheets) {
+        sheets = sheets[0];
+        var wb = XLSX.utils.book_new();
+        sheets.forEach(function(sh) {
+          // Numbers come back as strings; make them real numbers for sorting and math
+          var rows = sh[1].map(function(row) {
+            return row.map(function(v) {
+              return (typeof v == 'string' && v !== '' && !isNaN(Number(v))) ? Number(v) : v;
+            });
+          });
+          XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows),
+                                       sh[0].replace(/[:\\\/?*\[\]]/g, '-').substring(0, 31));
+        });
+        XLSX.writeFile(wb, 'NutmegDerby-' + Results.today() + '.xlsx');
+        Results.export_status('Saved to your Downloads folder.');
+      })
+      .fail(function() {
+        Results.export_status('Couldn’t build the spreadsheet. Try “More export choices”.', true);
+      });
+  },
+
+  // Every den's standings in one simple .csv, as shown on this tab
+  download_csv: function() {
+    if (!Results.data) return;
+    var pts = Results.data['use-points'];
+    var rows = [['Den', 'Place', 'Car', 'Racer', pts ? 'Points' : 'Avg time',
+                 pts ? 'Best finish' : 'Best', 'Heats', 'Final?']];
+    Results.data.groups.forEach(function(g) {
+      g.standings.forEach(function(s) {
+        rows.push([g.name, s.place, s.carnumber, s.name, Results.fmt(s.score),
+                   Results.fmt(s.best), s.heats,
+                   g.status == 'done' ? 'Yes' : 'No']);
+      });
+    });
+    if (rows.length == 1) {
+      Results.export_status('No race results yet.', true);
+      return;
+    }
+    var csv = rows.map(function(r) {
+      return r.map(function(v) {
+        v = String(v === null ? '' : v);
+        return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+      }).join(',');
+    }).join('\r\n');
+    var url = URL.createObjectURL(new Blob(['﻿' + csv], {type: 'text/csv'}));
+    $('<a/>').attr({href: url, download: 'NutmegDerby-standings-' + Results.today() + '.csv'})
+      .appendTo('body')[0].click();
+    setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+    Results.export_status('Saved to your Downloads folder.');
+  },
+
+  init: function() {
+    $('#nd-rs-screen').on('click', function() {
+      window.open('kiosk.php?page=kiosks/award-presentations.kiosk', 'nd-awards');
+    });
+    $('#nd-rs-xlsx').on('click', Results.download_xlsx);
+    $('#nd-rs-csv').on('click', Results.download_csv);
+
+    // Another computer may be presenting, or results may still be coming in
+    setInterval(function() {
+      if (NutmegDerby.current_tab == 'results' && !Results.busy && !document.hidden) {
+        Results.refresh();
+      }
+    }, 4000);
+  }
+};
+
 $(function() {
   CheckIn.init();
   RaceDay.init();
+  Results.init();
   $('.nd-tab').on('click', function() {
     NutmegDerby.show_tab($(this).attr('data-tab'));
   });

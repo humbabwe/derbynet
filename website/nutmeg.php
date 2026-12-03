@@ -185,9 +185,42 @@ $tabs = array(
   </section>
 
   <section class="nd-panel" id="nd-panel-results" data-tab="results">
-    <div class="nd-card nd-placeholder">
-      <h2>Results</h2>
-      <p>Den standings, award reveals and export will go here (step 4).</p>
+    <div id="nd-rs-notice" class="nd-notice" hidden></div>
+    <div class="nd-rs-grid">
+
+      <section class="nd-card nd-rs-standings">
+        <div class="nd-roster-head">
+          <h2>Standings</h2>
+          <span id="nd-rs-pill" class="nd-pill"></span>
+        </div>
+        <div id="nd-rs-dens" class="nd-rs-dens" role="tablist" aria-label="Den"></div>
+        <div id="nd-rs-table"></div>
+      </section>
+
+      <div class="nd-rd-side">
+        <section class="nd-card nd-rs-awards">
+          <div class="nd-roster-head">
+            <h2>Awards</h2>
+            <button type="button" id="nd-rs-screen" class="nd-btn nd-btn-small nd-btn-plain">Open awards screen</button>
+          </div>
+          <div id="nd-rs-onscreen" class="nd-rs-onscreen"></div>
+          <div id="nd-rs-pack" class="nd-rs-pack" hidden></div>
+          <div id="nd-rs-awards" class="nd-rs-award-list"></div>
+          <div id="nd-rs-status" class="nd-status" role="status"></div>
+        </section>
+
+        <section class="nd-card">
+          <h2>Export</h2>
+          <p class="nd-status">Roster, every heat time, standings and awards.</p>
+          <div class="nd-form-buttons">
+            <button type="button" id="nd-rs-xlsx" class="nd-btn nd-btn-primary">Download spreadsheet</button>
+            <button type="button" id="nd-rs-csv" class="nd-btn nd-btn-plain">Standings as .csv</button>
+          </div>
+          <a class="nd-linkbtn nd-rs-more" href="export.php" target="_blank">More export choices</a>
+          <div id="nd-rs-export-status" class="nd-status" role="status"></div>
+        </section>
+      </div>
+
     </div>
   </section>
 </main>
