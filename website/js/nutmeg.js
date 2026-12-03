@@ -220,10 +220,6 @@ var CheckIn = {
       });
   },
 
-  locked: function() {
-    return CheckIn.data && CheckIn.data['racing-started'];
-  },
-
   // The "Default" partition is DerbyNet's catch-all; we call it "No den yet".
   den_label: function(name) {
     return (!name || name == 'Default') ? 'No den yet' : name;
@@ -235,6 +231,60 @@ var CheckIn = {
     });
   },
 
+  den_by_id: function(partitionid) {
+    return CheckIn.data.dens.filter(function(d) { return d.partitionid == partitionid; })[0];
+  },
+
+  // For a checked-in racer whose den has already started racing without them
+  late_note: function(r) {
+    if (!r.passed || r.scheduled) return '';
+    var den = CheckIn.den_by_id(r.partitionid);
+    if (!den || den.heats_run == 0) return '';
+    return den.heats_run >= den.heats ? 'missed ' + den.name + '’s heats'
+                                      : 'late — not in heats yet';
+  },
+
+  // After checking someone in: if their den is already racing, slot them into
+  // the remaining heats.  Resolves with a message for the status line ('' if
+  // nothing special happened).
+  after_checkin: function(racerid, partitionid, who) {
+    var den = CheckIn.data && CheckIn.den_by_id(partitionid);
+    if (!den || den.heats_run == 0) {
+      return $.Deferred().resolve('').promise();
+    }
+    if (den.heats_run >= den.heats) {
+      return $.Deferred().resolve(den.name + ' already finished racing, so ' + who
+                                  + ' missed their den’s heats.').promise();
+    }
+    if (!CheckIn.data['can-control']) {
+      return $.Deferred().resolve(den.name + ' are already racing. The race coordinator can add '
+                                  + who + ' to the remaining heats from Race Day.').promise();
+    }
+    var d = $.Deferred();
+    Derby.action('schedule.reschedule', {roundid: den.roundid, racerid: racerid,
+                                         'dry-run': 0, trace: 0})
+      .done(function() { d.resolve('Added ' + who + ' to the remaining ' + den.name + ' heats.'); })
+      .fail(function(msg) {
+        d.resolve('Couldn’t add ' + who + ' to the ' + den.name + ' heats (' + msg
+                  + '). Try “Add to heats” on Race Day.');
+      });
+    return d.promise();
+  },
+
+  // A racer moved to another den keeps their number with the new den's starting
+  // digit in front: #405 moved into Tigers (301...) becomes #3405.
+  renumbered: function(carnumber, partitionid, racerid) {
+    var den = CheckIn.den_by_id(partitionid);
+    if (!den || den.prefix === null) return null;
+    var taken = {};
+    CheckIn.data.racers.forEach(function(r) {
+      if (r.racerid != racerid) taken[r.carnumber] = true;
+    });
+    var n = parseInt(String(den.prefix) + String(carnumber), 10);
+    while (taken[n]) ++n;
+    return n;
+  },
+
   format_weight: function(w) {
     return (Math.round(w * 100) / 100).toFixed(2) + ' oz';
   },
@@ -243,7 +293,6 @@ var CheckIn = {
 
   render: function() {
     var data = CheckIn.data;
-    var locked = CheckIn.locked();
 
     // Notices
     var notice = $('#nd-ci-notice');
@@ -251,9 +300,6 @@ var CheckIn = {
       notice.html('This database needs a quick update before car weights can be saved. '
                   + 'Open <a href="setup.php">Settings</a> and choose &ldquo;Update Schema&rdquo;.')
         .prop('hidden', false);
-    } else if (locked) {
-      notice.text('Racing has started, so the roster is locked. '
-                  + 'Check-In is read-only from here on.').prop('hidden', false);
     } else {
       notice.prop('hidden', true);
     }
@@ -275,9 +321,6 @@ var CheckIn = {
     $('#nd-ci-standard-dens').prop('hidden',
                                    !data['can-add-den'] || CheckIn.real_dens().length > 0);
 
-    // Lock the form when racing has started
-    $('#nd-ci-form').find('input, select, button').prop('disabled', locked);
-
     CheckIn.render_pill();
     CheckIn.render_list();
     CheckIn.check_weight();
@@ -287,12 +330,7 @@ var CheckIn = {
     var racers = CheckIn.data.racers;
     var passed = racers.filter(function(r) { return r.passed; }).length;
     var pill = $('#nd-ci-pill');
-    if (CheckIn.locked()) {
-      pill.text(passed + ' racers checked in · roster locked').addClass('nd-locked');
-    } else {
-      pill.text(passed + ' of ' + racers.length + ' checked in · late check-in open')
-        .removeClass('nd-locked');
-    }
+    pill.text(passed + ' of ' + racers.length + ' checked in');
   },
 
   render_list: function() {
@@ -300,7 +338,6 @@ var CheckIn = {
     var racers = CheckIn.data.racers;
     var max = CheckIn.data['max-weight'];
     var search = $.trim($('#nd-ci-search').val()).toLowerCase();
-    var locked = CheckIn.locked();
 
     if (racers.length == 0) {
       $('<div class="nd-empty"/>').text('No racers yet. Add the first one on the left.').appendTo(list);
@@ -322,8 +359,7 @@ var CheckIn = {
       var row = $('<div class="nd-racer"/>').attr('data-racerid', r.racerid);
 
       var main = $('<button type="button" class="nd-racer-main"/>')
-        .attr('title', locked ? '' : 'Edit this racer')
-        .prop('disabled', locked)
+        .attr('title', 'Edit this racer')
         .appendTo(row);
       var thumbs = $('<span class="nd-racer-thumbs" aria-hidden="true"/>').appendTo(main);
       [r.headshot, r.carphoto].forEach(function(url) {
@@ -346,13 +382,17 @@ var CheckIn = {
       } else {
         sub.append(document.createTextNode(CheckIn.format_weight(r.weight)));
       }
+      var late = CheckIn.late_note(r);
+      if (late) {
+        $('<span class="nd-over"/>').text(' · ' + late).appendTo(sub);
+      }
       main.on('click', function() { CheckIn.start_edit(r.racerid); });
 
       $('<button type="button" class="nd-checkin-btn"/>')
         .text(r.passed ? 'Checked in' : 'Check in')
         .toggleClass('nd-on', r.passed)
-        .prop('disabled', locked || r.scheduled && r.passed)
-        .attr('title', r.scheduled && r.passed ? 'Already in a heat schedule' : '')
+        .prop('disabled', r.raced && r.passed)
+        .attr('title', r.raced && r.passed ? 'Has race times, so stays checked in' : '')
         .on('click', function() { CheckIn.toggle_checkin(r, $(this)); })
         .appendTo(row);
 
@@ -420,7 +460,7 @@ var CheckIn = {
 
   start_edit: function(racerid) {
     var r = CheckIn.data.racers.filter(function(x) { return x.racerid == racerid; })[0];
-    if (!r || CheckIn.locked()) {
+    if (!r) {
       return;
     }
     CheckIn.reset_form();
@@ -465,7 +505,7 @@ var CheckIn = {
   },
 
   submit: function() {
-    if (CheckIn.busy || CheckIn.locked()) {
+    if (CheckIn.busy) {
       return;
     }
     var name = CheckIn.split_name($('#nd-ci-name').val());
@@ -495,6 +535,7 @@ var CheckIn = {
     var check_in = !editing && $('#nd-ci-checkin').prop('checked');
     var photos = CheckIn.photos;
     var problems = [];
+    var notes = [];
 
     CheckIn.busy = true;
     $('#nd-ci-submit').prop('disabled', true);
@@ -506,7 +547,18 @@ var CheckIn = {
       var changes = {racerid: editing.racerid,
                      firstname: name.first, lastname: name.last};
       if (partitionid != editing.partitionid) {
+        if (editing.raced) {
+          CheckIn.busy = false;
+          $('#nd-ci-submit').prop('disabled', false);
+          CheckIn.status(name.first + ' already has race times in ' + CheckIn.den_label(editing.den)
+                         + ', so they can’t move to another den.', true);
+          return;
+        }
         changes.partitionid = partitionid;
+        var carno = CheckIn.renumbered(editing.carnumber, partitionid, editing.racerid);
+        if (carno !== null) {
+          changes.carno = carno;
+        }
       }
       step1 = Derby.action('racer.edit', changes).then(function() {
         return editing.racerid;
@@ -547,7 +599,11 @@ var CheckIn = {
       }
       if (check_in) {
         then_try('Check-in', function() {
-          return Derby.action('racer.pass', {racer: racerid, value: 1});
+          return Derby.action('racer.pass', {racer: racerid, value: 1}).then(function() {
+            return CheckIn.after_checkin(racerid, partitionid,
+                                         $.trim(name.first + ' ' + name.last))
+              .done(function(msg) { if (msg) notes.push(msg); });
+          });
         });
       }
       return chain;
@@ -558,8 +614,9 @@ var CheckIn = {
       if (problems.length) {
         CheckIn.status(who + ' was saved, but: ' + problems.join('; '), true);
       } else {
-        CheckIn.status(editing ? 'Saved ' + who + '.'
-                       : (check_in ? who + ' is added and checked in.' : who + ' is added.'));
+        CheckIn.status((editing ? 'Saved ' + who + '.'
+                        : (check_in ? who + ' is added and checked in.' : who + ' is added.'))
+                       + (notes.length ? ' ' + notes.join(' ') : ''));
       }
       $('#nd-ci-name').focus();
     }).fail(function(msg) {
@@ -572,8 +629,18 @@ var CheckIn = {
   },
 
   toggle_checkin: function(r, btn) {
+    var who = $.trim(r.firstname + ' ' + r.lastname);
     btn.prop('disabled', true);
     Derby.action('racer.pass', {racer: r.racerid, value: r.passed ? 0 : 1})
+      .then(function() {
+        if (r.passed) {
+          CheckIn.status(who + ' is no longer checked in.');
+          return $.Deferred().resolve().promise();
+        }
+        return CheckIn.after_checkin(r.racerid, r.partitionid, who).done(function(msg) {
+          CheckIn.status(who + ' is checked in.' + (msg ? ' ' + msg : ''));
+        });
+      })
       .fail(function(msg) { CheckIn.status(msg, true); })
       .always(function() { CheckIn.refresh(); });
   },
@@ -926,6 +993,9 @@ var RaceDay = {
       if (g.rebuild) {
         sub += ' · roster changed, heats will be rebuilt';
       }
+      if (g.late > 0) {
+        sub += ' \u00b7 ' + g.late + ' late car' + (g.late == 1 ? '' : 's') + ' not in heats';
+      }
       $('<small/>').text(sub).appendTo(name);
       var status = g.status;
       if (status == 'scheduled' && g.heats_run > 0) {
@@ -933,6 +1003,12 @@ var RaceDay = {
         labels.paused = 'Paused';
       }
       $('<span class="nd-chip"/>').addClass('nd-chip-' + g.status).text(labels[status]).appendTo(row);
+      if (can && g.late > 0) {
+        $('<button type="button" class="nd-btn"/>').text('Add to heats')
+          .prop('disabled', RaceDay.busy)
+          .on('click', function() { RaceDay.add_late(g); })
+          .appendTo(row);
+      }
       if (can && (g.status == 'ready' || g.status == 'scheduled')) {
         $('<button type="button" class="nd-btn"/>').text(g.heats_run > 0 ? 'Resume' : 'Race')
           .prop('disabled', RaceDay.busy)
@@ -998,6 +1074,14 @@ var RaceDay = {
       return chain.then(function() {
         return Derby.action('heat.select', {roundid: g.roundid, now_racing: 1});
       });
+    });
+  },
+
+  // Slot late check-ins into the remaining heats of a den that's partway through
+  add_late: function(g) {
+    RaceDay.run('Adding late cars to ' + g.name + '\u2026', function() {
+      return Derby.action('schedule.reschedule', {roundid: g.roundid, racerid: '',
+                                                  'dry-run': 0, trace: 0});
     });
   },
 

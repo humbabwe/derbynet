@@ -186,7 +186,6 @@ button { font-family: inherit; cursor: pointer; }
   padding: 6px 12px;
   border-radius: 999px;
 }
-.nd-pill.nd-locked { background: #e5e7eb; color: #374151; }
 
 /* ---------- Check-In ---------- */
 .nd-ci-grid {

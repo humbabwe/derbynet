@@ -6,7 +6,7 @@
 // Returns:
 //   groups: racing groups (one per den, plus any pack final), in racing order:
 //     [{roundid, classid, name, round, aggregate, nodata, passed, scheduled,
-//       heats, heats_run, rebuild, status}]
+//       heats, heats_run, rebuild, late, status}]
 //     status is one of 'waiting' (fewer than 2 racers checked in), 'ready'
 //     (needs heats built or rebuilt), 'scheduled', 'racing', 'done'.
 //     nodata is true for the "Default" (no den yet) group.
@@ -66,6 +66,8 @@ if (!have_permission(CHECK_IN_RACERS_PERMISSION)) {
                       'heats' => $heats,
                       'heats_run' => $run,
                       'rebuild' => $rebuild,
+                      // Checked-in cars not in the heats of a den that's partway through
+                      'late' => ($run > 0 && $run < $heats) ? 0 + $r['unscheduled'] : 0,
                       'status' => $status);
   }
 
