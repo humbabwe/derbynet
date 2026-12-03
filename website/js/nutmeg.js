@@ -1137,7 +1137,7 @@ var RaceDay = {
 
   big_button: function() {
     switch (RaceDay.action) {
-    case 'settings': location.href = 'settings.php'; break;
+    case 'settings': Settings.open(); break;
     case 'resume': RaceDay.resume(); break;
     case 'start': RaceDay.start_group(RaceDay.action_group); break;
     case 'results': NutmegDerby.show_tab('results'); break;
@@ -1580,10 +1580,285 @@ var Results = {
   }
 };
 
+// ---------------------------------------------------------------------------
+// Settings (the gear): the handful of DerbyNet settings a pack actually needs,
+// plus NutmegDerby's own weight limit.  Each change saves right away through
+// DerbyNet's settings.write (or nutmeg.settings for the weight limit), one at
+// a time, so two quick changes can't trip over each other.
+// ---------------------------------------------------------------------------
+var Settings = {
+  data: null,
+  chain: null,        // saves run one after another
+  pending: 0,
+
+  open: function() {
+    $('#nd-settings')[0].showModal();
+    Settings.status('');
+    Settings.refresh();
+  },
+
+  close: function() {
+    var dlg = $('#nd-settings')[0];
+    if (dlg.open) dlg.close();
+    // Lane count, weight limit, scoring etc. show up on every tab
+    NutmegDerby.show_tab(NutmegDerby.current_tab);
+  },
+
+  refresh: function() {
+    return Derby.query('nutmeg.settings')
+      .done(function(data) {
+        Settings.data = data;
+        Settings.render();
+      })
+      .fail(function(msg) { Settings.status(msg, true); });
+  },
+
+  status: function(msg, is_error) {
+    $('#nd-st-status').text(msg || '').toggleClass('nd-error', !!is_error);
+  },
+
+  // ---- Rendering ----
+
+  render: function() {
+    var d = Settings.data;
+    var s = d.settings;
+    var can = d['can-setup'];
+
+    var notes = [];
+    if (!d['schema-ok']) {
+      notes.push('This database needs a quick update. Open “Database & event setup” below'
+                 + ' and choose “Update Schema”.');
+    }
+    if (!can) {
+      notes.push('You can look, but only the Race Coordinator login can change settings.');
+    }
+    $('#nd-st-notice').text(notes.join(' ')).prop('hidden', notes.length == 0);
+
+    // Track & timer
+    $('#nd-st-lanes').val(s.lanes || '');
+    Settings.render_lane_chips();
+    var locked = d['schedules-exist'];
+    $('#nd-st-lanes').prop('disabled', !can || locked);
+    $('#nd-st-lanes-locked').prop('hidden', !locked).html(
+      'Some heats are built but haven’t run yet, so the lanes can’t change right now. '
+      + 'Finish those heats first, or remove them on DerbyNet’s '
+      + '<a href="coordinator.php" target="_blank">Race Coordinator page</a>.');
+    var t = d.timer;
+    var bad = t.state == RaceDay.TIMER_NOT_CONNECTED || t.state == RaceDay.TIMER_UNHEALTHY;
+    $('#nd-st-timer-msg').text('Timer' + (t.name ? ' (' + t.name + ')' : '') + ': ' + t.message)
+      .toggleClass('nd-bad', bad);
+    $('#nd-st-warn-timer').prop('checked', s['warn-no-timer']);
+
+    // Rules & scoring
+    if (!$('#nd-st-weight').is(':focus')) {
+      $('#nd-st-weight').val(s['max-weight']);
+    }
+    Settings.set_radio('nd-st-scoring', s.scoring);
+    Settings.set_radio('nd-st-points', s['use-points'] ? 1 : 0);
+    Settings.set_radio('nd-st-decimals', s.decimals);
+    $('#nd-st-scoring-note').prop('hidden', !d['results-exist']);
+
+    // Racers
+    Settings.set_radio('nd-st-names', s['name-style']);
+    $('#nd-st-by-den').prop('checked', s['number-by-den']);
+    Settings.set_radio('nd-st-from', s['number-from']);
+
+    // Trophies
+    $('#nd-st-den-trophies').val(s['den-trophies']);
+    $('#nd-st-pack-trophies').val(s['pack-trophies']);
+    $('#nd-st-one-trophy').prop('checked', s['one-trophy-per']);
+
+    // Everything but the lane setup follows the login's permission
+    $('#nd-settings .nd-st-section input').not('#nd-st-lanes').prop('disabled', !can);
+    // Times aren't shown when racing by points
+    $('#nd-st-decimals-set input').prop('disabled', !can || s['use-points']);
+    $('#nd-st-decimals-set').toggleClass('nd-st-dim', s['use-points']);
+  },
+
+  set_radio: function(name, value) {
+    $('input[name="' + name + '"]').each(function() {
+      $(this).prop('checked', $(this).val() == String(value));
+    });
+  },
+
+  render_lane_chips: function() {
+    var d = Settings.data;
+    var s = d.settings;
+    var box = $('#nd-st-lane-chips').empty();
+    if (!s.lanes) {
+      $('<span class="nd-st-note"/>').text('Set the number of lanes first.').appendTo(box);
+      return;
+    }
+    var can = d['can-setup'] && !d['schedules-exist'];
+    for (var lane = 1; lane <= s.lanes; ++lane) {
+      var off = s['unused-lanes'].indexOf(lane) >= 0;
+      $('<button type="button" class="nd-st-lane"/>')
+        .text(lane)
+        .toggleClass('nd-off', off)
+        .attr('aria-pressed', off ? 'false' : 'true')
+        .attr('title', off ? 'Lane ' + lane + ' is skipped — tap to race on it'
+                           : 'Lane ' + lane + ' is used — tap to skip it')
+        .attr('data-lane', lane)
+        .prop('disabled', !can)
+        .on('click', function() { Settings.toggle_lane(parseInt($(this).attr('data-lane'), 10)); })
+        .appendTo(box);
+    }
+  },
+
+  // ---- Saving ----
+
+  // Queue a save.  fn returns a promise; label describes it for errors.
+  save: function(label, fn) {
+    if (!Settings.chain) {
+      Settings.chain = $.Deferred().resolve().promise();
+    }
+    ++Settings.pending;
+    Settings.status('Saving…');
+    var failed = null;
+    Settings.chain = Settings.chain.then(function() {
+      var d = $.Deferred();
+      fn().fail(function(msg) { failed = label + ': ' + msg; })
+          .always(function() { d.resolve(); });
+      return d.promise();
+    }).then(function() {
+      --Settings.pending;
+      if (failed) {
+        Settings.status(failed, true);
+      } else if (Settings.pending == 0) {
+        Settings.status('Saved.');
+      }
+      if (Settings.pending == 0) {
+        Settings.refresh();  // not returned: a failed refresh mustn't block later saves
+      }
+    });
+  },
+
+  // DerbyNet's settings.write.  Checkboxes follow its convention: send
+  // "name-checkbox", plus "name" only when it's on.
+  write: function(label, params, checkboxes) {
+    var p = $.extend({}, params);
+    $.each(checkboxes || {}, function(name, on) {
+      p[name + '-checkbox'] = 1;
+      if (on) p[name] = 1;
+    });
+    Settings.save(label, function() { return Derby.action('settings.write', p); });
+  },
+
+  lane_mask: function(unused) {
+    var mask = 0;
+    unused.forEach(function(lane) { mask |= 1 << (lane - 1); });
+    return mask;
+  },
+
+  set_lanes: function() {
+    var input = $('#nd-st-lanes');
+    var n = parseInt(input.val(), 10);
+    if (!(n >= 1 && n <= 12) || String(n) != $.trim(input.val())) {
+      Settings.status('Lanes should be a whole number from 1 to 12.', true);
+      input.val(Settings.data.settings.lanes || '');
+      return;
+    }
+    if (n == Settings.data.settings.lanes) return;
+    // Forget skipped lanes that no longer exist
+    var unused = Settings.data.settings['unused-lanes'].filter(function(l) { return l <= n; });
+    Settings.write('Lanes', {'n-lanes': n, 'unused-lane-mask': Settings.lane_mask(unused)});
+  },
+
+  toggle_lane: function(lane) {
+    var s = Settings.data.settings;
+    var unused = s['unused-lanes'].slice();
+    var i = unused.indexOf(lane);
+    if (i >= 0) {
+      unused.splice(i, 1);
+    } else {
+      if (s.lanes - unused.length <= 1) {
+        Settings.status('At least one lane has to be used for racing.', true);
+        return;
+      }
+      unused.push(lane);
+    }
+    // Show it right away; the refresh after saving confirms it
+    s['unused-lanes'] = unused;
+    Settings.render_lane_chips();
+    Settings.write('Lanes used', {'unused-lane-mask': Settings.lane_mask(unused)});
+  },
+
+  set_weight: function() {
+    var input = $('#nd-st-weight');
+    var w = $.trim(input.val());
+    if (w === '' || isNaN(Number(w)) || Number(w) <= 0 || Number(w) > 20) {
+      Settings.status('The weight limit should be a number of ounces, like 5.', true);
+      input.val(Settings.data.settings['max-weight']);
+      return;
+    }
+    if (Number(w) == Settings.data.settings['max-weight']) return;
+    Settings.save('Weight limit', function() {
+      return Derby.action('nutmeg.settings', {'max-weight': w});
+    });
+  },
+
+  set_trophies: function(input, key, label) {
+    var n = parseInt(input.val(), 10);
+    if (!(n >= 0 && n <= 10) || String(n) != $.trim(input.val())) {
+      Settings.status(label + ' should be a whole number from 0 to 10.', true);
+      Settings.render();
+      return;
+    }
+    var p = {};
+    p[key] = n;
+    Settings.write(label, p);
+  },
+
+  set_numbering: function() {
+    var by_den = $('#nd-st-by-den').prop('checked');
+    var from = $('input[name="nd-st-from"]:checked').val() || '101';
+    Settings.write('Car numbers', {'car-numbering': (by_den ? '100' : '0') + '+' + from});
+  },
+
+  init: function() {
+    $('#nd-gear').on('click', Settings.open);
+    $('#nd-st-close').on('click', Settings.close);
+    $('#nd-settings').on('cancel', function(e) { e.preventDefault(); Settings.close(); });
+
+    $('#nd-st-lanes').on('change', Settings.set_lanes);
+    $('#nd-st-warn-timer').on('change', function() {
+      Settings.write('Timer warning', {}, {'warn-no-timer': $(this).prop('checked')});
+    });
+
+    $('#nd-st-weight').on('change', Settings.set_weight);
+    $('input[name="nd-st-scoring"]').on('change', function() {
+      Settings.write('Ranking', {scoring: $(this).val()});
+    });
+    $('input[name="nd-st-points"]').on('change', function() {
+      Settings.write('Scoring', {}, {'use-points': $(this).val() == '1'});
+    });
+    $('input[name="nd-st-decimals"]').on('change', function() {
+      Settings.write('Time digits',
+                     {'finish-formatting': $(this).val() == '4' ? '%6.4f' : '%5.3f'});
+    });
+
+    $('input[name="nd-st-names"]').on('change', function() {
+      Settings.write('Names', {'name-style': $(this).val()});
+    });
+    $('#nd-st-by-den, input[name="nd-st-from"]').on('change', Settings.set_numbering);
+
+    $('#nd-st-den-trophies').on('change', function() {
+      Settings.set_trophies($(this), 'n-den-trophies', 'Trophies per den');
+    });
+    $('#nd-st-pack-trophies').on('change', function() {
+      Settings.set_trophies($(this), 'n-pack-trophies', 'Whole-pack trophies');
+    });
+    $('#nd-st-one-trophy').on('change', function() {
+      Settings.write('One trophy per racer', {}, {'one-trophy-per': $(this).prop('checked')});
+    });
+  }
+};
+
 $(function() {
   CheckIn.init();
   RaceDay.init();
   Results.init();
+  Settings.init();
   $('.nd-tab').on('click', function() {
     NutmegDerby.show_tab($(this).attr('data-tab'));
   });
