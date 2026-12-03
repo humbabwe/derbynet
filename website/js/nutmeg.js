@@ -1639,10 +1639,7 @@ var Settings = {
     Settings.render_lane_chips();
     var locked = d['schedules-exist'];
     $('#nd-st-lanes').prop('disabled', !can || locked);
-    $('#nd-st-lanes-locked').prop('hidden', !locked).html(
-      'Some heats are built but haven’t run yet, so the lanes can’t change right now. '
-      + 'Finish those heats first, or remove them on DerbyNet’s '
-      + '<a href="coordinator.php" target="_blank">Race Coordinator page</a>.');
+    Settings.render_locked();
     var t = d.timer;
     var bad = t.state == RaceDay.TIMER_NOT_CONNECTED || t.state == RaceDay.TIMER_UNHEALTHY;
     $('#nd-st-timer-msg').text('Timer' + (t.name ? ' (' + t.name + ')' : '') + ': ' + t.message)
@@ -1673,6 +1670,66 @@ var Settings = {
     // Times aren't shown when racing by points
     $('#nd-st-decimals-set input').prop('disabled', !can || s['use-points']);
     $('#nd-st-decimals-set').toggleClass('nd-st-dim', s['use-points']);
+  },
+
+  // Why the lanes are locked, and a button to clear heats that haven't started.
+  // Dens partway through can't be cleared without erasing their times.
+  render_locked: function() {
+    var d = Settings.data;
+    var box = $('#nd-st-lanes-locked').empty().prop('hidden', !d['schedules-exist']);
+    if (!d['schedules-exist']) return;
+    var clearable = d.unraced.filter(function(u) { return u.heats_run == 0; });
+    var partway = d.unraced.filter(function(u) { return u.heats_run > 0; });
+
+    $('<p class="nd-st-note"/>')
+      .text('Lanes can’t change while heats are built but not run:').appendTo(box);
+    var list = $('<ul/>').appendTo(box);
+    d.unraced.forEach(function(u) {
+      $('<li/>').text(u.name + ' — ' + (u.heats_run == 0
+          ? u.heats + ' heat' + (u.heats == 1 ? '' : 's') + ' built, none run yet'
+          : u.heats_run + ' of ' + u.heats + ' heats run; finish its heats first'))
+        .appendTo(list);
+    });
+    if (clearable.length && d['can-control']) {
+      $('<button type="button" class="nd-btn nd-btn-small"/>')
+        .text('Clear heats not yet run (' + clearable.map(function(u) { return u.name; }).join(', ')
+              + ')')
+        .on('click', function() { Settings.clear_heats(clearable); })
+        .appendTo(box);
+      $('<p class="nd-st-note"/>')
+        .text('Nothing is lost: the racers stay checked in, and Race Day builds new heats'
+              + ' when that den starts.')
+        .appendTo(box);
+    } else if (clearable.length) {
+      $('<p class="nd-st-note"/>')
+        .text('Only the Race Coordinator login can clear heats.').appendTo(box);
+    }
+  },
+
+  clear_heats: function(rounds) {
+    var names = rounds.map(function(u) { return u.name; }).join(', ');
+    if (!window.confirm('Clear the heats built for ' + names + '? None have been run, so no'
+                        + ' times are lost. New heats get built when each den starts racing.')) {
+      return;
+    }
+    // Re-check right before clearing: a heat may have run since the panel loaded,
+    // and clearing a den with times would erase them.
+    Settings.save('Clearing heats', function() {
+      return Derby.query('nutmeg.settings').then(function(fresh) {
+        var still_unrun = {};
+        fresh.unraced.forEach(function(u) {
+          if (u.heats_run == 0) still_unrun[u.roundid] = true;
+        });
+        var chain = $.Deferred().resolve().promise();
+        rounds.forEach(function(u) {
+          if (!still_unrun[u.roundid]) return;
+          chain = chain.then(function() {
+            return Derby.action('schedule.unschedule', {roundid: u.roundid});
+          });
+        });
+        return chain;
+      });
+    });
   },
 
   set_radio: function(name, value) {

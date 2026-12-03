@@ -488,8 +488,15 @@ button { font-family: inherit; cursor: pointer; }
 .nd-st-radios legend { font-size: 13px; font-weight: 600; padding: 0; margin-bottom: 4px; }
 .nd-st-dim { opacity: 0.5; }
 .nd-st-note { margin: 0; font-size: 13px; color: var(--nd-muted); }
-#nd-st-lanes-locked, #nd-st-scoring-note { color: #8a3a00; font-weight: 600; }
-#nd-st-lanes-locked a { color: #8a3a00; }
+#nd-st-scoring-note { color: #8a3a00; font-weight: 600; }
+.nd-st-locked {
+  display: flex; flex-direction: column; gap: 8px; align-items: flex-start;
+  padding: 10px 12px; border-radius: 10px; background: #fdebd8;
+}
+.nd-st-locked[hidden] { display: none; }
+.nd-st-locked .nd-st-note:first-child { color: #8a3a00; font-weight: 600; }
+.nd-st-locked ul { margin: 0; padding-left: 18px; font-size: 14px; }
+.nd-st-locked .nd-btn { height: auto; min-height: 40px; padding: 6px 14px; text-align: left; }
 .nd-st-chips { display: flex; gap: 6px; flex-wrap: wrap; }
 .nd-st-lane {
   width: 44px; height: 44px; border-radius: 10px; font-weight: 700; font-size: 16px;

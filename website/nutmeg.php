@@ -244,7 +244,7 @@ $tabs = array(
         <span class="nd-st-label">Lanes used for racing <small>(tap a lane to skip it)</small></span>
         <div id="nd-st-lane-chips" class="nd-st-chips"></div>
       </div>
-      <p id="nd-st-lanes-locked" class="nd-st-note" hidden></p>
+      <div id="nd-st-lanes-locked" class="nd-st-locked" hidden></div>
       <div class="nd-st-timer">
         <span id="nd-st-timer-msg"></span>
         <a class="nd-linkbtn" href="timer-test.php" target="_blank">Test the timer</a>

@@ -20,6 +20,9 @@
 //   }
 //   schedules-exist: heats are built but not all run, so DerbyNet won't let
 //                    the lane setup change
+//   unraced:         those groups: [{roundid, name, heats, heats_run}]; the
+//                    ones with heats_run 0 can be cleared with schedule.unschedule
+//   can-control:     this login may clear heats (schedule.unschedule)
 //   results-exist:   some heat has a result (changing scoring changes standings)
 //   timer:           {state, message, ...} plus 'name' (timer model, if known)
 //   schema-ok:       false if the database needs "Update Schema" on setup.php
@@ -29,6 +32,7 @@ require_once('inc/json-timer-state.inc');
 require_once('inc/name-mangler.inc');
 require_once('inc/car-numbering.inc');
 require_once('inc/schema_version.inc');
+require_once('inc/rounds.inc');
 
 if (!have_permission(CHECK_IN_RACERS_PERMISSION)) {
   json_not_authorized();
@@ -69,9 +73,33 @@ if (!have_permission(CHECK_IN_RACERS_PERMISSION)) {
     'pack-trophies' => 0 + read_raceinfo('n-pack-trophies', 3),
     'one-trophy-per' => read_raceinfo_boolean('one-trophy-per') ? true : false,
   ));
-  json_out('schedules-exist',
-           read_single_value('SELECT COUNT(*) FROM RaceChart'
-                             .' WHERE COALESCE(completed, \'\') = \'\'', array(), 0) > 0);
+  // Groups with heats still to run.  Any of these blocks lane changes.  Ones
+  // with no heats run yet can be cleared safely (schedule.unschedule deletes
+  // the round's whole race chart, results included, so partly-run groups
+  // can't be cleared that way).
+  $names = array(TIMER_TEST_ROUNDID => 'Timer test');
+  foreach (all_rounds_with_counts() as $r) {
+    $names[$r['roundid']] = $r['class'];
+  }
+  $unraced = array();
+  $stmt = $db->prepare('SELECT roundid, COUNT(DISTINCT heat) AS heats,'
+                       .' COUNT(DISTINCT CASE WHEN COALESCE(completed, \'\') <> \'\''
+                       .'                     THEN heat END) AS heats_run'
+                       .' FROM RaceChart'
+                       .' GROUP BY roundid'
+                       .' HAVING SUM(CASE WHEN COALESCE(completed, \'\') = \'\''
+                       .'                 THEN 1 ELSE 0 END) > 0');
+  $stmt->execute(array());
+  foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+    $unraced[] = array('roundid' => 0 + $row['roundid'],
+                       'name' => isset($names[$row['roundid']]) ? $names[$row['roundid']]
+                                                                : 'Round '.$row['roundid'],
+                       'heats' => 0 + $row['heats'],
+                       'heats_run' => 0 + $row['heats_run']);
+  }
+  json_out('schedules-exist', count($unraced) > 0);
+  json_out('unraced', $unraced);
+  json_out('can-control', have_permission(CONTROL_RACE_PERMISSION));
   json_out('results-exist',
            read_single_value('SELECT COUNT(*) FROM RaceChart'
                              .' WHERE roundid <> :testround'
