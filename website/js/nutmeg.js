@@ -24,6 +24,8 @@ var NutmegDerby = {
     }
     if (tab == 'checkin') {
       CheckIn.refresh();
+    } else if (tab == 'race') {
+      RaceDay.refresh();
     }
   }
 };
@@ -670,8 +672,400 @@ var CheckIn = {
   }
 };
 
+// ---------------------------------------------------------------------------
+// Tab 2: Race Day
+//
+// How DerbyNet runs heats: while "racing" mode is on, DerbyNet arms the
+// current heat in the timer.  When the timer reports a finish, DerbyNet saves
+// the times and arms the next heat on its own, so a gate drop is never lost.
+// The big button therefore starts (or resumes) racing for a den, and while
+// racing it just shows that the track is ready for the next heat.
+// ---------------------------------------------------------------------------
+var RaceDay = {
+  data: null,
+  busy: false,
+  refreshing: false,
+
+  TIMER_NOT_CONNECTED: 1,
+  TIMER_STAGING: 3,
+  TIMER_RUNNING: 4,
+  TIMER_UNHEALTHY: 5,
+
+  refresh: function() {
+    if (RaceDay.refreshing) {
+      return $.Deferred().resolve().promise();
+    }
+    RaceDay.refreshing = true;
+    return Derby.query('nutmeg.race')
+      .done(function(data) {
+        RaceDay.data = data;
+        RaceDay.render();
+      })
+      .fail(function(msg) { RaceDay.status(msg, true); })
+      .always(function() { RaceDay.refreshing = false; });
+  },
+
+  status: function(msg, is_error) {
+    $('#nd-rd-status').text(msg || '').toggleClass('nd-error', !!is_error);
+  },
+
+  group_by_roundid: function(roundid) {
+    return RaceDay.data.groups.filter(function(g) { return g.roundid == roundid; })[0];
+  },
+
+  // Dens (and the pack final) that can actually race
+  racing_groups: function() {
+    return RaceDay.data.groups.filter(function(g) { return !g.nodata; });
+  },
+
+  dens: function() {
+    return RaceDay.racing_groups().filter(function(g) { return !g.aggregate; });
+  },
+
+  // The group whose heats should run next, or null
+  next_group: function() {
+    var groups = RaceDay.racing_groups();
+    var cur = RaceDay.data.current;
+    if (cur) {
+      var g = RaceDay.group_by_roundid(cur.roundid);
+      if (g && g.status != 'done' && g.status != 'ready') {
+        return g;
+      }
+    }
+    return groups.filter(function(g) {
+      return g.status == 'ready' || g.status == 'scheduled';
+    })[0] || null;
+  },
+
+  // Does the current heat still need to be run?
+  current_heat_pending: function() {
+    var cur = RaceDay.data.current;
+    if (!cur || !cur.lanes.length) return false;
+    var g = RaceDay.group_by_roundid(cur.roundid);
+    if (!g || g.status == 'done' || g.status == 'ready') return false;
+    return cur.lanes.every(function(l) { return l.result === null; });
+  },
+
+  // ---- Rendering ----
+
+  render: function() {
+    var d = RaceDay.data;
+    var cur = d.current;
+
+    // Notices
+    var notes = [];
+    if (d['lane-count'] == 0) {
+      notes.push('The number of lanes isn\'t set yet. Use the gear (top right) to set it.');
+    }
+    var nodata = d.groups.filter(function(g) { return g.nodata && g.passed > 0; })[0];
+    if (nodata) {
+      notes.push(nodata.passed + ' checked-in racer' + (nodata.passed == 1 ? ' has' : 's have')
+                 + ' no den, so ' + (nodata.passed == 1 ? 'it' : 'they')
+                 + ' won\'t race. Give them a den on Check-In.');
+    }
+    if (!d['can-control']) {
+      notes.push('You can watch here, but only the Race Coordinator login can run the race.');
+    }
+    $('#nd-rd-notice').text(notes.join(' ')).prop('hidden', notes.length == 0);
+
+    // Title and timer
+    var showing = cur && RaceDay.group_by_roundid(cur.roundid) &&
+                  RaceDay.group_by_roundid(cur.roundid).status != 'done' ? cur : null;
+    $('#nd-rd-title').text(showing ? 'Heat ' + showing.heat + ' of ' + showing.heats
+                                     + ' · ' + showing.group
+                                   : 'Race Day');
+    var t = d.timer;
+    var bad = t.state == RaceDay.TIMER_NOT_CONNECTED || t.state == RaceDay.TIMER_UNHEALTHY;
+    $('#nd-rd-timer').text('Timer: ' + t.message).toggleClass('nd-bad', bad);
+
+    RaceDay.render_lanes(showing);
+    RaceDay.render_button();
+    RaceDay.render_ondeck(showing);
+    RaceDay.render_groups();
+    RaceDay.render_final();
+  },
+
+  lane_card: function(lane, winner) {
+    var card = $('<div class="nd-lane"/>').toggleClass('nd-winner', !!winner);
+    $('<div class="nd-lane-label"/>').text('LANE ' + lane.lane).appendTo(card);
+    if (lane.carphoto) {
+      $('<img class="nd-lane-photo" alt=""/>').attr('src', lane.carphoto).appendTo(card);
+    } else {
+      $('<div class="nd-lane-photo" aria-hidden="true"/>').appendTo(card);
+    }
+    $('<div class="nd-lane-name"/>').text('#' + lane.carnumber + ' ' + lane.name).appendTo(card);
+    $('<div class="nd-lane-time"/>').text(lane.result === null ? '—' : lane.result).appendTo(card);
+    return card;
+  },
+
+  render_lanes: function(showing) {
+    var d = RaceDay.data;
+    var box = $('#nd-rd-lanes').empty();
+    var nlanes = Math.max(d['lane-count'], 1);
+    box.css('grid-template-columns', 'repeat(' + Math.min(nlanes, 6) + ', minmax(0, 1fr))');
+
+    // While racing, show the cars for the heat that's up.  The last heat's
+    // times go in the hint line underneath.
+    var lanes = showing ? showing.lanes : [];
+    var by_lane = {};
+    lanes.forEach(function(l) { by_lane[l.lane] = l; });
+    for (var i = 1; i <= nlanes; ++i) {
+      if (by_lane[i]) {
+        RaceDay.lane_card(by_lane[i], false).appendTo(box);
+      } else {
+        $('<div class="nd-lane nd-empty-lane"/>')
+          .append($('<div class="nd-lane-label"/>').text('LANE ' + i))
+          .append($('<div class="nd-lane-photo" aria-hidden="true"/>'))
+          .append($('<div class="nd-lane-name"/>').text(showing ? 'Empty' : ''))
+          .appendTo(box);
+      }
+    }
+
+    // Last heat results, fastest first
+    var last = d.last;
+    var hint = '';
+    if (last && last.lanes.some(function(l) { return l.result !== null; })) {
+      var done = last.lanes.filter(function(l) { return l.result !== null; });
+      done.sort(function(a, b) {
+        return (a.place || 99) - (b.place || 99) || (a.time || 99) - (b.time || 99);
+      });
+      hint = 'Last heat (' + last.group + ' #' + last.heat + '): ' + done.map(function(l, i) {
+        return (i + 1) + '. #' + l.carnumber + ' ' + l.result;
+      }).join('   ');
+    }
+    $('#nd-rd-hint').text(hint);
+  },
+
+  render_button: function() {
+    var d = RaceDay.data;
+    var big = $('#nd-rd-big').removeClass('nd-waiting nd-idle');
+    var can = d['can-control'];
+    var cur = d.current;
+    RaceDay.action = null;
+
+    $('#nd-rd-pause').prop('hidden', !d.racing).prop('disabled', !can || RaceDay.busy);
+    $('#nd-rd-rerun').prop('disabled', !can || RaceDay.busy || !d.last);
+
+    if (d['lane-count'] == 0) {
+      big.text('Set the number of lanes first').addClass('nd-idle');
+      RaceDay.action = 'settings';
+    } else if (d.racing && cur) {
+      var running = d.timer.state == RaceDay.TIMER_RUNNING;
+      big.text(running ? 'Heat ' + cur.heat + ' is running…'
+                       : 'Heat ' + cur.heat + ' is ready — drop the gate')
+        .addClass('nd-waiting');
+    } else if (RaceDay.current_heat_pending()) {
+      big.text('Run heat ' + cur.heat + ' · ' + cur.group);
+      RaceDay.action = 'resume';
+    } else {
+      var g = RaceDay.next_group();
+      if (g) {
+        big.text('Start ' + g.name + (g.aggregate ? '' : ' heats') + ' (' + g.passed + ' cars)');
+        RaceDay.action = 'start';
+        RaceDay.action_group = g;
+      } else if (RaceDay.dens().length &&
+                 RaceDay.racing_groups().every(function(g) {
+                   return g.status == 'done' || g.status == 'waiting';
+                 }) && RaceDay.racing_groups().some(function(g) { return g.status == 'done'; })) {
+        big.text('All done — see Results').addClass('nd-idle');
+        RaceDay.action = 'results';
+      } else {
+        big.text('Check in at least 2 racers in a den').addClass('nd-idle');
+      }
+    }
+    big.prop('disabled', !RaceDay.action || RaceDay.busy || (!can && RaceDay.action != 'results'));
+  },
+
+  deck_car: function(l) {
+    var car = $('<div class="nd-deck-car"/>');
+    if (l.carphoto) {
+      $('<img alt=""/>').attr('src', l.carphoto).appendTo(car);
+    } else {
+      $('<span class="nd-thumb"/>').appendTo(car);
+    }
+    $('<span/>').append($('<b/>').text('#' + l.carnumber))
+                .append(document.createTextNode('Lane ' + l.lane + ' · ' + l.name))
+                .appendTo(car);
+    return car;
+  },
+
+  render_ondeck: function(showing) {
+    var box = $('#nd-rd-ondeck').empty();
+    var heats = RaceDay.data.ondeck;
+    if (!showing || heats.length == 0) {
+      $('<p class="nd-status"/>').text(showing ? 'This is the last heat for ' + showing.group + '.'
+                                               : 'Cars for the next heats show here once racing starts.')
+        .appendTo(box);
+      return;
+    }
+    heats.forEach(function(h) {
+      var div = $('<div class="nd-deck-heat"/>').appendTo(box);
+      $('<div class="nd-deck-label"/>').text('HEAT ' + h.heat).appendTo(div);
+      var cars = $('<div class="nd-deck-cars"/>').appendTo(div);
+      h.lanes.forEach(function(l) { RaceDay.deck_car(l).appendTo(cars); });
+    });
+  },
+
+  render_groups: function() {
+    var box = $('#nd-rd-groups').empty();
+    var can = RaceDay.data['can-control'];
+    var groups = RaceDay.data.groups.filter(function(g) { return !g.nodata; });
+    if (groups.length == 0) {
+      $('<p class="nd-status"/>').text('No dens yet. Add racers on Check-In.').appendTo(box);
+      return;
+    }
+    var labels = {waiting: 'Needs 2+ cars', ready: 'Ready', scheduled: 'Heats built',
+                  racing: 'Racing', done: 'Done'};
+    groups.forEach(function(g) {
+      var row = $('<div class="nd-group"/>').appendTo(box);
+      var name = $('<div class="nd-group-name"/>').text(g.name).appendTo(row);
+      var sub = g.passed + ' car' + (g.passed == 1 ? '' : 's');
+      if (g.heats > 0) {
+        sub += ' · ' + g.heats_run + ' of ' + g.heats + ' heats run';
+      }
+      if (g.rebuild) {
+        sub += ' · roster changed, heats will be rebuilt';
+      }
+      $('<small/>').text(sub).appendTo(name);
+      var status = g.status;
+      if (status == 'scheduled' && g.heats_run > 0) {
+        status = 'paused';
+        labels.paused = 'Paused';
+      }
+      $('<span class="nd-chip"/>').addClass('nd-chip-' + g.status).text(labels[status]).appendTo(row);
+      if (can && (g.status == 'ready' || g.status == 'scheduled')) {
+        $('<button type="button" class="nd-btn"/>').text(g.heats_run > 0 ? 'Resume' : 'Race')
+          .prop('disabled', RaceDay.busy)
+          .on('click', function() { RaceDay.start_group(g); })
+          .appendTo(row);
+      }
+    });
+  },
+
+  render_final: function() {
+    var box = $('#nd-rd-final').empty();
+    var dens = RaceDay.dens().filter(function(g) { return g.status != 'waiting'; });
+    var has_final = RaceDay.racing_groups().some(function(g) { return g.aggregate; });
+    if (has_final || dens.length < 2 || !RaceDay.data['can-control']) {
+      return;
+    }
+    var all_done = dens.every(function(g) { return g.status == 'done'; });
+    $('<div class="nd-deck-label"/>').text('PACK FINAL (OPTIONAL)').appendTo(box);
+    if (!all_done) {
+      $('<p class="nd-status"/>').text('Available when every den has finished racing.').appendTo(box);
+      return;
+    }
+    var row = $('<div class="nd-inline"/>').appendTo(box);
+    row.append(document.createTextNode('Top '));
+    var n = $('<input type="number" min="1" max="10" value="3" aria-label="Cars per den"/>').appendTo(row);
+    row.append(document.createTextNode(' from each den '));
+    $('<button type="button" class="nd-btn nd-btn-small nd-btn-primary"/>').text('Create pack final')
+      .prop('disabled', RaceDay.busy)
+      .on('click', function() { RaceDay.create_final(dens, n.val()); })
+      .appendTo(row);
+  },
+
+  // ---- Actions ----
+
+  run: function(label, promise_fn) {
+    if (RaceDay.busy) return;
+    RaceDay.busy = true;
+    RaceDay.status(label);
+    RaceDay.render_button();
+    promise_fn()
+      .done(function() { RaceDay.status(''); })
+      .fail(function(msg) { RaceDay.status(msg, true); })
+      .always(function() {
+        RaceDay.busy = false;
+        RaceDay.refresh();
+      });
+  },
+
+  // Build (or rebuild) a group's heats if needed, then start racing it.
+  start_group: function(g) {
+    RaceDay.run('Getting ' + g.name + ' ready…', function() {
+      var chain = $.Deferred().resolve().promise();
+      if (g.status == 'ready') {
+        if (g.heats > 0) {
+          chain = chain.then(function() {
+            return Derby.action('schedule.unschedule', {roundid: g.roundid});
+          });
+        }
+        chain = chain.then(function() {
+          return Derby.action('schedule.generate', {roundid: g.roundid});
+        });
+      }
+      return chain.then(function() {
+        return Derby.action('heat.select', {roundid: g.roundid, now_racing: 1});
+      });
+    });
+  },
+
+  resume: function() {
+    RaceDay.run('Starting…', function() {
+      return Derby.action('heat.select', {now_racing: 1});
+    });
+  },
+
+  pause: function() {
+    RaceDay.run('Pausing…', function() {
+      return Derby.action('heat.select', {now_racing: 0});
+    });
+  },
+
+  rerun: function() {
+    var last = RaceDay.data.last;
+    if (!last) return;
+    if (!window.confirm('Re-run ' + last.group + ' heat ' + last.heat
+                        + '? Its times will be erased and the same cars race again.')) {
+      return;
+    }
+    RaceDay.run('Setting up the re-run…', function() {
+      return Derby.action('heat.rerun', {heat: 'last'});
+    });
+  },
+
+  create_final: function(dens, top) {
+    top = parseInt(top, 10);
+    if (!(top >= 1)) {
+      RaceDay.status('Choose how many cars from each den.', true);
+      return;
+    }
+    RaceDay.run('Creating the pack final…', function() {
+      var params = {roundid: '', classname: 'Pack Final', top: top, bucketed: 1};
+      dens.forEach(function(g) { params['classid_' + g.classid] = 1; });
+      return Derby.action('roster.new', params);
+    });
+  },
+
+  big_button: function() {
+    switch (RaceDay.action) {
+    case 'settings': location.href = 'settings.php'; break;
+    case 'resume': RaceDay.resume(); break;
+    case 'start': RaceDay.start_group(RaceDay.action_group); break;
+    case 'results': NutmegDerby.show_tab('results'); break;
+    }
+  },
+
+  init: function() {
+    $('#nd-rd-big').on('click', RaceDay.big_button);
+    $('#nd-rd-pause').on('click', RaceDay.pause);
+    $('#nd-rd-rerun').on('click', RaceDay.rerun);
+    $('#nd-rd-screens').on('click', function() { $('#nd-screens')[0].showModal(); });
+    $('#nd-screens-close').on('click', function() { $('#nd-screens')[0].close(); });
+
+    // Times arrive from the timer, so keep this tab fresh while it's showing.
+    setInterval(function() {
+      if (NutmegDerby.current_tab == 'race' && !RaceDay.busy && !document.hidden) {
+        RaceDay.refresh();
+      }
+    }, 1500);
+  }
+};
+
 $(function() {
   CheckIn.init();
+  RaceDay.init();
   $('.nd-tab').on('click', function() {
     NutmegDerby.show_tab($(this).attr('data-tab'));
   });

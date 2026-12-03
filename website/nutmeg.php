@@ -137,10 +137,51 @@ $tabs = array(
   </section>
 
   <section class="nd-panel" id="nd-panel-race" data-tab="race">
-    <div class="nd-card nd-card-dark nd-placeholder">
-      <h2>Race Day</h2>
-      <p>The big &ldquo;Run next heat&rdquo; button and on-deck list will go here (step 3).</p>
+    <div id="nd-rd-notice" class="nd-notice" hidden></div>
+    <div class="nd-rd-grid">
+
+      <section class="nd-card nd-card-dark nd-rd-main">
+        <div class="nd-rd-head">
+          <h2 id="nd-rd-title">Race Day</h2>
+          <span id="nd-rd-timer" class="nd-rd-timer"></span>
+        </div>
+        <div id="nd-rd-lanes" class="nd-rd-lanes"></div>
+        <div id="nd-rd-hint" class="nd-rd-hint"></div>
+        <button type="button" id="nd-rd-big" class="nd-rd-big">Run next heat</button>
+        <div class="nd-rd-row">
+          <button type="button" id="nd-rd-pause" class="nd-btn-ghost" hidden>Pause racing</button>
+          <button type="button" id="nd-rd-rerun" class="nd-btn-ghost">Re-run last heat</button>
+          <button type="button" id="nd-rd-screens" class="nd-btn-ghost">Open TV &amp; on-deck screens</button>
+        </div>
+        <div id="nd-rd-status" class="nd-status nd-status-dark" role="status"></div>
+      </section>
+
+      <div class="nd-rd-side">
+        <section class="nd-card">
+          <h2>On deck</h2>
+          <div id="nd-rd-ondeck"></div>
+        </section>
+        <section class="nd-card">
+          <h2>Dens</h2>
+          <div id="nd-rd-groups"></div>
+          <div id="nd-rd-final" class="nd-rd-final"></div>
+        </section>
+      </div>
+
     </div>
+
+    <dialog id="nd-screens">
+      <h2>Open a screen</h2>
+      <p class="nd-status">Each opens in a new window. Drag it onto the TV or projector, then press F11 for full screen.</p>
+      <div class="nd-screen-links">
+        <a class="nd-btn nd-btn-primary" target="_blank" href="kiosk.php?page=kiosks/now-racing.kiosk">TV: Now racing</a>
+        <a class="nd-btn nd-btn-primary" target="_blank" href="kiosk.php?page=kiosks/ondeck.kiosk">On-deck list</a>
+        <a class="nd-btn nd-btn-plain" target="_blank" href="kiosk.php?page=kiosks/standings.kiosk">Standings</a>
+      </div>
+      <div class="nd-form-buttons">
+        <button type="button" class="nd-btn nd-btn-plain" id="nd-screens-close">Close</button>
+      </div>
+    </dialog>
   </section>
 
   <section class="nd-panel" id="nd-panel-results" data-tab="results">
