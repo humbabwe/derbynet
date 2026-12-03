@@ -231,6 +231,11 @@ var CheckIn = {
     });
   },
 
+  // "Lions" -> "Lions’", "Arrow of Light" -> "Arrow of Light’s"
+  possessive: function(name) {
+    return name + (/s$/i.test(name) ? '’' : '’s');
+  },
+
   den_by_id: function(partitionid) {
     return CheckIn.data.dens.filter(function(d) { return d.partitionid == partitionid; })[0];
   },
@@ -240,7 +245,7 @@ var CheckIn = {
     if (!r.passed || r.scheduled) return '';
     var den = CheckIn.den_by_id(r.partitionid);
     if (!den || den.heats_run == 0) return '';
-    return den.heats_run >= den.heats ? 'missed ' + den.name + '’s heats'
+    return den.heats_run >= den.heats ? 'missed ' + CheckIn.possessive(den.name) + ' heats'
                                       : 'late — not in heats yet';
   },
 
