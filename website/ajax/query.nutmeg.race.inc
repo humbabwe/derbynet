@@ -6,7 +6,9 @@
 // Returns:
 //   groups: racing groups (one per den, plus any pack final), in racing order:
 //     [{roundid, classid, name, round, aggregate, nodata, passed, scheduled,
-//       heats, heats_run, rebuild, late, status}]
+//       heats, heats_run, next_heat, rebuild, late, status}]
+//     next_heat: first heat with no results yet (0 if none), for resuming a
+//     den that was paused partway through.
 //     status is one of 'waiting' (fewer than 2 racers checked in), 'ready'
 //     (needs heats built or rebuilt), 'scheduled', 'racing', 'done'.
 //     nodata is true for the "Default" (no den yet) group.
@@ -40,6 +42,8 @@ if (!have_permission(CHECK_IN_RACERS_PERMISSION)) {
   // ---- Racing groups ----
   $groups = array();
   $names = array();
+  $next_heat_stmt = $db->prepare('SELECT MIN(heat) FROM RaceChart WHERE roundid = :roundid'
+                                 .' AND finishtime IS NULL AND finishplace IS NULL');
   foreach (all_rounds_with_counts() as $r) {
     $names[$r['roundid']] = $r['class'];
     $heats = 0 + $r['heats_scheduled'];
@@ -65,6 +69,10 @@ if (!have_permission(CHECK_IN_RACERS_PERMISSION)) {
                       'passed' => 0 + $r['passed'],
                       'heats' => $heats,
                       'heats_run' => $run,
+                      'next_heat' => ($run > 0 && $run < $heats)
+                          ? 0 + read_single_value($next_heat_stmt->queryString,
+                                                  array(':roundid' => $r['roundid']), 0)
+                          : 0,
                       'rebuild' => $rebuild,
                       // Checked-in cars not in the heats of a den that's partway through
                       'late' => ($run > 0 && $run < $heats) ? 0 + $r['unscheduled'] : 0,

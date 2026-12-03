@@ -1076,8 +1076,14 @@ var RaceDay = {
           return Derby.action('schedule.generate', {roundid: g.roundid});
         });
       }
+      // A den paused partway picks up at its first heat without results;
+      // DerbyNet would otherwise go back to heat 1 and refuse to race it.
+      var params = {roundid: g.roundid, now_racing: 1};
+      if (g.status == 'scheduled' && g.next_heat > 0) {
+        params.heat = g.next_heat;
+      }
       return chain.then(function() {
-        return Derby.action('heat.select', {roundid: g.roundid, now_racing: 1});
+        return Derby.action('heat.select', params);
       });
     });
   },
