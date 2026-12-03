@@ -119,6 +119,14 @@ if (schema_version() < 10) {
   $updates[] = "INSERT INTO RaceInfo(itemkey, itemvalue) VALUES('schema', '10')";
 }
 
+if (schema_version() < 11) {
+  // NutmegDerby: car weight (in ounces), recorded at check-in.
+  $updates[] = "ALTER TABLE RegistrationInfo ADD COLUMN weight REAL";
+
+  $updates[] = "DELETE FROM RaceInfo WHERE itemkey = 'schema'";
+  $updates[] = "INSERT INTO RaceInfo(itemkey, itemvalue) VALUES('schema', '11')";
+}
+
 // For each new schema version, copy the DELETE and INSERT for schema version
 
 return $updates;

@@ -62,10 +62,78 @@ $tabs = array(
 
 <main id="nd-main">
   <section class="nd-panel" id="nd-panel-checkin" data-tab="checkin">
-    <div class="nd-card nd-placeholder">
-      <h2>Check-In</h2>
-      <p>Adding racers, photos and weigh-in will go here (step 2).</p>
+    <div id="nd-ci-notice" class="nd-notice" hidden></div>
+    <div class="nd-ci-grid">
+
+      <form id="nd-ci-form" class="nd-card nd-form" autocomplete="off">
+        <h2 id="nd-ci-form-title">Add a racer</h2>
+
+        <div class="nd-field">
+          <label for="nd-ci-name">Racer name</label>
+          <input id="nd-ci-name" type="text" placeholder="First and last name" required/>
+        </div>
+
+        <div class="nd-field">
+          <label for="nd-ci-den">Den</label>
+          <select id="nd-ci-den"></select>
+          <div id="nd-ci-newden-row" class="nd-inline" hidden>
+            <input id="nd-ci-newden" type="text" placeholder="New den name"/>
+            <button type="button" id="nd-ci-newden-add" class="nd-btn nd-btn-small">Add den</button>
+          </div>
+          <button type="button" id="nd-ci-standard-dens" class="nd-linkbtn" hidden>
+            Add the standard dens (Lions, Tigers, Wolves, Bears, Webelos, Arrow of Light)
+          </button>
+        </div>
+
+        <div class="nd-photo-tiles">
+          <button type="button" class="nd-photo-tile" data-repo="head">
+            <img alt="" hidden/><span>Photo of racer</span>
+          </button>
+          <button type="button" class="nd-photo-tile" data-repo="car">
+            <img alt="" hidden/><span>Photo of car</span>
+          </button>
+        </div>
+
+        <div class="nd-field">
+          <label for="nd-ci-weight">Car weight (oz)</label>
+          <input id="nd-ci-weight" type="text" inputmode="decimal" placeholder="e.g. 4.95"/>
+          <div id="nd-ci-weight-warn" class="nd-warn" hidden></div>
+        </div>
+
+        <label class="nd-check" id="nd-ci-checkin-row">
+          <input type="checkbox" id="nd-ci-checkin" checked/> Check in now
+        </label>
+
+        <div class="nd-form-buttons">
+          <button type="submit" id="nd-ci-submit" class="nd-btn nd-btn-primary">Add &amp; check in</button>
+          <button type="button" id="nd-ci-cancel" class="nd-btn nd-btn-plain" hidden>Cancel</button>
+        </div>
+        <div id="nd-ci-status" class="nd-status" role="status"></div>
+      </form>
+
+      <section class="nd-card nd-roster">
+        <div class="nd-roster-head">
+          <h2>Roster</h2>
+          <span id="nd-ci-pill" class="nd-pill"></span>
+        </div>
+        <input id="nd-ci-search" type="search" placeholder="Find a racer by name, car number or den"/>
+        <div id="nd-ci-list" class="nd-roster-list"></div>
+      </section>
+
     </div>
+
+    <dialog id="nd-camera">
+      <h2 id="nd-camera-title">Take a photo</h2>
+      <video id="nd-camera-video" autoplay playsinline muted></video>
+      <div id="nd-camera-msg" class="nd-status"></div>
+      <select id="nd-camera-device" hidden></select>
+      <div class="nd-form-buttons">
+        <button type="button" id="nd-camera-snap" class="nd-btn nd-btn-primary">Take photo</button>
+        <button type="button" id="nd-camera-file" class="nd-btn nd-btn-plain">Choose a file instead</button>
+        <button type="button" id="nd-camera-close" class="nd-btn nd-btn-plain">Cancel</button>
+      </div>
+      <input id="nd-camera-input" type="file" accept="image/jpeg,image/png" hidden/>
+    </dialog>
   </section>
 
   <section class="nd-panel" id="nd-panel-race" data-tab="race">

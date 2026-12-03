@@ -79,6 +79,21 @@ if (have_permission(EDIT_RACER_PERMISSION)) {
     $assignments .= ', note = :note_from';
     $values[':note_from'] = trim($_POST['note_from']);
   }
+  if ($ok && isset($_POST['weight'])) {
+    // NutmegDerby: car weight in ounces; empty clears it.
+    require_once('inc/schema_version.inc');
+    $weight = trim($_POST['weight']);
+    if (schema_version() < WEIGHT_SCHEMA) {
+      json_failure('schema', "The database needs updating before car weights can be recorded.");
+      $ok = false;
+    } else if ($weight !== '' && (!is_numeric($weight) || $weight < 0 || $weight > 50)) {
+      json_failure('weight', "Weight should be a number of ounces, like 4.95");
+      $ok = false;
+    } else {
+      $assignments .= ', weight = :weight';
+      $values[':weight'] = $weight === '' ? null : 0 + $weight;
+    }
+  }
   if (isset($_POST['exclude'])) {
     $assignments .= ', exclude = :exclude';
     $values[':exclude'] = $_POST['exclude'];

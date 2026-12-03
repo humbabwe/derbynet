@@ -136,6 +136,7 @@ make_index("Ranks", "rank"),
 ."  `imagefile` VARCHAR(255), "
 .(expected_schema_version() < 2 ? "" : "  `carphoto` VARCHAR(255), ")
 .(expected_schema_version() < REGISTRATION_CHECKIN_SCHEMA ? "" : "  `checkin_time` INTEGER, ")
+.(expected_schema_version() < WEIGHT_SCHEMA ? "" : "  `weight` REAL, ")
 ."  `note` VARCHAR(255), "
 ."  `exclude` TINYINT(1) DEFAULT 0"
 .")",
