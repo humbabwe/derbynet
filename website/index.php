@@ -112,7 +112,8 @@ if ($two_columns) {
 echo "<div class='block_buttons'>\n";
 
 // *********** Before ***************
-$need_spacer = make_link_button('Set-Up', 'setup.php', SET_UP_PERMISSION, 'before_button');
+$need_spacer = make_link_button('NutmegDerby', 'nutmeg.php', CHECK_IN_RACERS_PERMISSION, 'before_button');
+$need_spacer = make_link_button('Set-Up', 'setup.php', SET_UP_PERMISSION, 'before_button') || $need_spacer;
 $need_spacer = make_link_button('Race Check-In', 'checkin.php', CHECK_IN_RACERS_PERMISSION, 'before_button') || $need_spacer;
 if (have_permission(ASSIGN_RACER_IMAGE_PERMISSION)) {
   if ($schema_version > 1) {

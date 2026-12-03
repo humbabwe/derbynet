@@ -1,0 +1,129 @@
+/* NutmegDerby: three-tab front end for DerbyNet.  Colors follow the
+   "Derby Software Redesign" mockup. */
+
+:root {
+  --nd-navy: #14213d;
+  --nd-navy-2: #22305a;
+  --nd-navy-line: #3b4a6b;
+  --nd-orange: #e85d04;
+  --nd-orange-dark: #b34500;
+  --nd-green: #1f7a4d;
+  --nd-bg: #f6f5f1;
+  --nd-card: #ffffff;
+  --nd-soft: #faf9f6;
+  --nd-line: #e4e0d6;
+  --nd-text: #1a1a1a;
+  --nd-muted: #555555;
+  --nd-on-dark-muted: #c7cfe0;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--nd-bg);
+  color: var(--nd-text);
+  font-family: Inter, "Segoe UI", Roboto, "Helvetica Neue", Arial, system-ui, sans-serif;
+}
+
+button { font-family: inherit; cursor: pointer; }
+
+#nd-app {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Header */
+#nd-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 32px;
+  background: var(--nd-navy);
+  color: #ffffff;
+}
+.nd-brand { display: flex; align-items: center; gap: 14px; }
+.nd-title { font-weight: 700; font-size: 22px; letter-spacing: 0.01em; }
+.nd-subtitle { font-size: 13px; color: var(--nd-on-dark-muted); }
+
+#nd-gear {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  border: 1px solid var(--nd-navy-line);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+#nd-gear:hover { background: var(--nd-navy-2); }
+
+/* Numbered tabs */
+#nd-tabs {
+  display: flex;
+  gap: 12px;
+  padding: 16px 32px;
+}
+.nd-tab {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 18px;
+  border-radius: 14px;
+  text-align: left;
+  background: var(--nd-card);
+  color: var(--nd-text);
+  border: 2px solid var(--nd-line);
+}
+.nd-tab:hover { border-color: #cfcabd; }
+.nd-tab-num {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  background: var(--nd-navy);
+  color: #ffffff;
+}
+.nd-tab-text { display: flex; flex-direction: column; align-items: flex-start; }
+.nd-tab-label { font-weight: 700; font-size: 17px; }
+.nd-tab-sub { font-size: 13px; opacity: 0.8; }
+
+.nd-tab.nd-active {
+  background: var(--nd-orange);
+  border-color: var(--nd-orange);
+  color: #ffffff;
+}
+.nd-tab.nd-active .nd-tab-num {
+  background: #ffffff;
+  color: var(--nd-orange-dark);
+}
+
+/* Panels */
+#nd-main {
+  flex: 1;
+  padding: 0 32px 24px 32px;
+}
+.nd-panel { display: none; }
+.nd-panel.nd-active { display: block; }
+
+.nd-card {
+  background: var(--nd-card);
+  border: 1px solid var(--nd-line);
+  border-radius: 16px;
+  padding: 22px;
+}
+.nd-card-dark {
+  background: var(--nd-navy);
+  border-color: var(--nd-navy);
+  color: #ffffff;
+}
+.nd-card h2 { margin: 0 0 8px 0; font-size: 20px; }
+.nd-placeholder p { margin: 0; color: var(--nd-muted); }
+.nd-card-dark.nd-placeholder p { color: var(--nd-on-dark-muted); }
